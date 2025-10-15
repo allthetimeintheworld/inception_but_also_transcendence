@@ -1,0 +1,106 @@
+# docker-compose.prod.yml
+# Override file for production environment
+# Usage: docker compose -f docker-compose.yml -f docker-compose.prod.yml up
+
+version: '3.9'
+
+services:
+  db:
+    # Don't expose port to host
+    # Use external secrets instead of .env
+    environment:
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/mysql_root_password
+      MYSQL_PASSWORD_FILE: /run/secrets/mysql_password
+    secrets:
+      - mysql_root_password
+      - mysql_password
+    volumes:
+      - mariadb_data:/var/lib/mysql
+      - ./config/mariadb/my.cnf:/etc/mysql/conf.d/custom.cnf:ro
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: '2.0'
+        reservations:
+          memory: 512M
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  app:
+    image: myregistry.com/inception-app:${VERSION}
+    environment:
+      FLASK_ENV: production
+      FLASK_DEBUG: 0
+    deploy:
+      replicas: 3
+      resources:
+        limits:
+          memory: 512M
+          cpus: '1.0'
+        reservations:
+          memory: 256M
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: start-first
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  worker:
+    image: myregistry.com/inception-worker:${VERSION}
+    deploy:
+      replicas: 2
+      resources:
+        limits:
+          memory: 512M
+          cpus: '1.0'
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Backup container
+  backup:
+    image: alpine:3.18
+    volumes:
+      - mariadb_data:/var/lib/mysql:ro
+      - ./backups:/backups
+    environment:
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/mysql_root_password
+    secrets:
+      - mysql_root_password
+    entrypoint: >
+      sh -c '
+      apk add --no-cache mysql-client;
+      while true; do
+        mysqldump -h db -u root -p$$(cat /run/secrets/mysql_root_password) 
+          --all-databases --single-transaction 
+          > /backups/backup-$$(date +\%Y\%m\%d-\%H\%M\%S).sql;
+        find /backups -name "backup-*.sql" -mtime +7 -delete;
+        sleep 86400;
+      done
+      '
+    depends_on:
+      - db
+    restart: unless-stopped
+
+secrets:
+  mysql_root_password:
+    external: true
+  mysql_password:
+    external: true
+
+volumes:
+  mariadb_data:
+    driver: local

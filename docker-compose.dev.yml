@@ -1,0 +1,46 @@
+# docker-compose.dev.yml
+# Override file for development environment
+# Usage: docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+
+version: '3.9'
+
+services:
+  db:
+    ports:
+      - "3306:3306"  # Expose for local DB tools
+    environment:
+      MYSQL_ROOT_PASSWORD: dev_root_password  # OK for dev
+    command: >
+      --general-log=1
+      --general-log-file=/var/log/mysql/general.log
+      --log-output=FILE
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile.app
+      target: base
+    volumes:
+      - ./:/app  # Hot reload for development
+    environment:
+      FLASK_ENV: development
+      FLASK_DEBUG: 1
+    ports:
+      - "8080:8080"
+      - "5678:5678"  # Debugger port
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    volumes:
+      - ./:/app
+
+  # Add adminer for DB management
+  adminer:
+    image: adminer:4.8.1
+    restart: unless-stopped
+    ports:
+      - "8081:8080"
+    depends_on:
+      - db
